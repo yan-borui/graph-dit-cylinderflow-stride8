@@ -164,7 +164,21 @@ def native_baselines(
         identity = dict(entry, mesh="native")
         converted = []
         for row in rows:
+            declared = row.get("evaluation_split", row.get("split"))
+            if declared is not None and declared != split:
+                raise ValueError(
+                    f"Native record declares split {declared}, expected {split}"
+                )
+            if (
+                row.get("dataset") in ("cylinderflow", "ellipse")
+                and row["dataset"] != dataset
+            ):
+                raise ValueError("Native case and requested dataset disagree")
             index = row["trajectory_index"]
+            if index not in id_to_ordinal:
+                raise ValueError(
+                    f"Native trajectory {index} is outside the requested split"
+                )
             label = row.get(
                 "evaluation_seed", row.get("seed", row.get("sampling_label"))
             )
