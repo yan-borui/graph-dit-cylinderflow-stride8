@@ -89,8 +89,16 @@ def fetch_autoencoder(output: Path, *, source: str = "huggingface") -> None:
 
 
 def prepare(
-    data_dir: Path, autoencoder: Path, output: Path, device: str, *, debug: bool = False
+    data_dir: Path,
+    autoencoder: Path,
+    output: Path,
+    device: str,
+    *,
+    debug: bool = False,
+    train_frames: int = 75,
 ) -> dict:
+    if train_frames not in (65, 75):
+        raise ValueError("train_frames must be 65 or 75")
     data, graphs = open_data(data_dir, debug=debug)
     checkpoint = torch.load(autoencoder, map_location="cpu", weights_only=True)
     if not checkpoint.get("representation_id"):
@@ -115,7 +123,7 @@ def prepare(
         "dataset_revision": DATA_REVISION,
         "data_identity": data.identity(),
         "normalization": checkpoint["normalization"],
-        "train_frames": [0, 74],
+        "train_frames": [0, train_frames - 1],
         "dit_train_frames": [0, 64],
         "debug": debug,
         "train_count": len(data.splits["train"]),
@@ -132,12 +140,12 @@ def prepare(
         for index in data.splits["train"]:
             graph = graphs.get_sequence(index, n_in=1)
             first, context = codec.encode_context(graph, graph.field)
-            physical = data.read(index)["field"]
+            physical = data.read(index, 0, train_frames)["field"]
             normalization = CylinderFlowNormalization.from_manifest(paths(data_dir)[1])
             mean = torch.tensor(normalization.field_mean)
             std = torch.tensor(normalization.field_std)
             latent_frames = [first.cpu().numpy()]
-            for frame in range(1, 75):
+            for frame in range(1, train_frames):
                 scaled = (torch.from_numpy(physical[frame]) - mean) / std
                 latent, *_ = codec.encode_field(graph, scaled)
                 latent_frames.append(latent.cpu().numpy())
@@ -317,7 +325,7 @@ def load_artifacts(
             latent_shape = group["latents"].shape
             if (
                 len(latent_shape) != 3
-                or latent_shape[0] != 75
+                or latent_shape[0] != identity["train_frames"][1] + 1
                 or latent_shape[2] != channels
             ):
                 raise ValueError(
@@ -346,11 +354,18 @@ def main() -> None:
     build.add_argument("--autoencoder", type=Path, required=True)
     build.add_argument("--output-dir", type=Path, required=True)
     build.add_argument("--device", default="cuda:0")
+    build.add_argument("--train-frames", type=int, choices=(65, 75), default=75)
     args = parser.parse_args()
     if args.command == "fetch-ae":
         fetch_autoencoder(args.output, source=args.source)
     else:
-        prepare(args.data_dir, args.autoencoder, args.output_dir, args.device)
+        prepare(
+            args.data_dir,
+            args.autoencoder,
+            args.output_dir,
+            args.device,
+            train_frames=args.train_frames,
+        )
 
 
 if __name__ == "__main__":

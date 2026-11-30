@@ -7,6 +7,7 @@ from copy import deepcopy
 from tqdm import tqdm
 
 from ..model import Model
+from ..coarse_attention import CoarseMeshAttention
 from ...graph import Graph
 from ..blocks import InteractionNetwork, MeshDownMP, MeshUpMP
 from ...loader import Collater
@@ -343,6 +344,7 @@ class VariationalNodeEncoder(nn.Module):
         self.dropout = dropout
         self.aggr = aggr
         self.norm_latents = norm_latents
+        self.coarse_attention: CoarseMeshAttention | None = None
         # Input linear layers
         self.in_node_layer = nn.Linear(
             self.in_node_features,
@@ -447,6 +449,8 @@ class VariationalNodeEncoder(nn.Module):
         for bottleneck_block in self.bottleneck_blocks:
             v, e = bottleneck_block(v, e, graph.edge_index)
         # Apply the output layers
+        if self.coarse_attention is not None:
+            v = self.coarse_attention(v, graph.pos_3, graph.edge_index)
         v = self.out_layers(v)
         # Compute the mean and logvar of the latent node features distribution
         mean, logvar = v.chunk(2, dim=1)
@@ -474,6 +478,7 @@ class NodeDecoder(nn.Module):
     ) -> None:
         super().__init__()
         self.num_scales = len(depths)
+        self.coarse_attention: CoarseMeshAttention | None = None
         # Validate the inputs
         assert in_node_features > 0, "Input node features must be positive"
         assert out_node_features > 0, "Output node features must be positive"
@@ -576,6 +581,8 @@ class NodeDecoder(nn.Module):
         for bottleneck_block in self.bottleneck_blocks:
             v, e = bottleneck_block(v, e, graph.edge_index)
         # Up blocks
+        if self.coarse_attention is not None:
+            v = self.coarse_attention(v, graph.pos_3, graph.edge_index)
         for i, up_block in enumerate(self.up_blocks):
             c = self.in_cond_layers[i + 1](c_latent_list.pop())
             e = self.in_edge_layers[i + 1](e_latent_list.pop())
@@ -664,6 +671,17 @@ class VGAE(Model):
             dim=self.dim,
             scalar_rel_pos=self.scalar_rel_pos,
         )
+
+        attention = arch.get("coarse_attention")
+        if attention is not None:
+            if self.num_scales != 3 or self.dim != 2:
+                raise ValueError("coarse attention requires three scales and a 2D mesh")
+            self.node_encoder.coarse_attention = CoarseMeshAttention(
+                self.fnns_width, **attention
+            )
+            self.node_decoder.coarse_attention = CoarseMeshAttention(
+                self.fnns_width, **attention
+            )
 
     @property
     def num_fields(self) -> int:

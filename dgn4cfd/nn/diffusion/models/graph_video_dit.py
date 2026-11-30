@@ -63,6 +63,18 @@ def _slot_modulation(
     ).unsqueeze(2)
 
 
+def rotate_spatial(
+    projected: torch.Tensor, phase, slots: int, heads: int
+) -> torch.Tensor:
+    """Rotate each head's x/y channel pairs before gathering spatial neighbors."""
+    cosine, sine = phase  # [batch, 1, node, 1, xy, frequency]
+    pairs = projected.reshape(projected.size(0), slots, cosine.size(2), heads, 2, -1, 2)
+    real, imag = pairs.unbind(-1)
+    return torch.stack(
+        (real * cosine - imag * sine, real * sine + imag * cosine), -1
+    ).reshape_as(projected)
+
+
 class JointDiTBlock(nn.Module):
     """Standard full-attention DiT block with token-wise AdaLN-Zero."""
 
@@ -89,7 +101,11 @@ class JointDiTBlock(nn.Module):
         nn.init.zeros_(self.modulation[-1].bias)
 
     def _neighbor_attention(
-        self, inputs: torch.Tensor, total_slots: int, layout: NeighborLayout
+        self,
+        inputs: torch.Tensor,
+        total_slots: int,
+        layout: NeighborLayout,
+        spatial_phase=None,
     ) -> torch.Tensor:
         """Evaluate exactly the unmasked H1 keys, grouped by spatial degree."""
         batch_size, token_count, width = inputs.shape
@@ -99,6 +115,9 @@ class JointDiTBlock(nn.Module):
         query, key, value = F.linear(
             inputs, self.attention.in_proj_weight, self.attention.in_proj_bias
         ).chunk(3, dim=-1)
+        if spatial_phase is not None:
+            query = rotate_spatial(query, spatial_phase, total_slots, heads)
+            key = rotate_spatial(key, spatial_phase, total_slots, heads)
         query = query.reshape(batch_size, total_slots, num_nodes, heads, head_width)
         query = query.permute(0, 2, 3, 1, 4).reshape(
             batch_size * num_nodes, heads, total_slots, head_width
@@ -149,6 +168,7 @@ class JointDiTBlock(nn.Module):
         attention_bias: torch.Tensor | None = None,
         neighbor_layout: NeighborLayout | None = None,
         flex_layout: FlexLayout | None = None,
+        spatial_phase=None,
     ) -> torch.Tensor:
         """Process [B, slots, nodes, width] with the original token ordering."""
 
@@ -175,6 +195,14 @@ class JointDiTBlock(nn.Module):
                 self.attention.in_proj_bias,
             ).chunk(3, dim=-1)
 
+            if spatial_phase is not None:
+                query = rotate_spatial(
+                    query, spatial_phase, tokens.size(1), self.attention.num_heads
+                )
+                key = rotate_spatial(
+                    key, spatial_phase, tokens.size(1), self.attention.num_heads
+                )
+
             def permute(tensor: torch.Tensor) -> torch.Tensor:
                 return (
                     tensor.index_select(1, flex_layout.order)
@@ -194,7 +222,7 @@ class JointDiTBlock(nn.Module):
             )
         elif neighbor_layout is not None:
             attention_output = self._neighbor_attention(
-                attention_input, tokens.size(1), neighbor_layout
+                attention_input, tokens.size(1), neighbor_layout, spatial_phase
             )
         else:
             attention_kwargs = {"need_weights": False, "is_causal": False}
@@ -258,6 +286,7 @@ class GraphVideoDiT(nn.Module):
         ] = "full",
         graph_bias_alpha: float = 0.0,
         graph_hop_limit: int | None = None,
+        spatial_wavelengths: list[float] | None = None,
         attention_backend: Literal["neighbor", "flex"] = "neighbor",
     ) -> None:
         super().__init__()
@@ -316,6 +345,20 @@ class GraphVideoDiT(nn.Module):
         self.attention_mode = attention_mode
         self.graph_bias_alpha = float(graph_bias_alpha)
         self.graph_hop_limit = graph_hop_limit
+        self.spatial_wavelengths = spatial_wavelengths
+        frequencies = None
+        if spatial_wavelengths is not None:
+            head_width = width // heads
+            if (attention_mode, graph_hop_limit) != ("graph_hop_mask", 1):
+                raise ValueError("spatial RoPE requires the H1 neighborhood")
+            if head_width % 4 or len(spatial_wavelengths) != head_width // 4:
+                raise ValueError("expected one wavelength per x/y channel pair")
+            if any(not math.isfinite(x) or x <= 0 for x in spatial_wavelengths):
+                raise ValueError("invalid physical wavelengths")
+            frequencies = (
+                2 * math.pi / torch.tensor(spatial_wavelengths, dtype=torch.float32)
+            )
+        self.register_buffer("spatial_frequencies", frequencies, persistent=False)
         self.total_slots = self.future_frames + 1
 
         self.latent_encoder = nn.Linear(self.latent_features, self.width)
@@ -371,6 +414,11 @@ class GraphVideoDiT(nn.Module):
             "attention_mode": self.attention_mode,
             "graph_bias_alpha": self.graph_bias_alpha,
             "graph_hop_limit": self.graph_hop_limit,
+            **(
+                {"spatial_wavelengths": self.spatial_wavelengths}
+                if self.spatial_wavelengths is not None
+                else {}
+            ),
         }
         if self.attention_backend != "neighbor":
             result["attention_backend"] = self.attention_backend
@@ -639,6 +687,15 @@ class GraphVideoDiT(nn.Module):
             attention_bias = self._attention_bias(
                 graph_distance, graph_hops, dtype=tokens.dtype
             )
+        spatial_phase = None
+        if self.spatial_frequencies is not None:
+            angles = (
+                positions.float()[:, None, :, None, :, None] * self.spatial_frequencies
+            )
+            spatial_phase = (
+                angles.cos().to(tokens.dtype),
+                angles.sin().to(tokens.dtype),
+            )
         for block in self.blocks:
             tokens = block(
                 tokens,
@@ -646,6 +703,7 @@ class GraphVideoDiT(nn.Module):
                 attention_bias,
                 neighbor_layout,
                 flex_layout,
+                spatial_phase,
             )
         predicted = self.final(tokens, diffusion_condition).reshape(
             batch_size,

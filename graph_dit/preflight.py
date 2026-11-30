@@ -8,7 +8,7 @@ import h5py
 import numpy as np
 import torch
 
-from dgn4cfd.nn.diffusion.models.graph_video_dit import GraphVideoDiT
+from .models import build_model
 from .config import load_config, learning_rate
 from .evaluate import Predictor
 from .representation import load_artifacts
@@ -48,7 +48,7 @@ def main() -> None:
     device = torch.device(args.device)
     configure_runtime(device, config["training"]["precision"])
     seed_everything(config["seed"])
-    model = GraphVideoDiT(**config["model"]).to(device)
+    model = build_model(config).to(device)
     model.set_latent_statistics(identity["latent_mean"], identity["latent_std"])
     optimizer = torch.optim.AdamW(
         model.parameters(), weight_decay=config["training"]["weight_decay"]
