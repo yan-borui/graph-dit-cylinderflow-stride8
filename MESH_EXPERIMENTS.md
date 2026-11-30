@@ -122,7 +122,7 @@ export ELLIPSE_AE="$EXPERIMENT_ROOT/ellipse/native/runs/vgae/campaign/runs/w512_
 ```
 
 ```bash
-export CF_SELECTED=plain    # 填 original 或 plain
+: "${CF_SELECTED:?根据第二组预测结果，先将 CF_SELECTED 设置为 original 或 plain}"
 : "${ELLIPSE_AE:?填写 Ellipse 自己的 dit_autoencoder.pt 绝对路径}"
 ell() { AUTOENCODER="$ELLIPSE_AE" dyn ellipse-dit "$1"; }
 
