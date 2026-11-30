@@ -1,5 +1,5 @@
 {
-  "protocol": "graph_dit.airfoil.h1.ae75.joint65.locked.v1",
+  "protocol": "graph_dit.airfoil.h1.ae65.joint65.locked.v1",
   "seed": 0,
   "representation": {
     "autoencoder_format": "vgae_cf.airfoil_uvp_dit_autoencoder.v1",

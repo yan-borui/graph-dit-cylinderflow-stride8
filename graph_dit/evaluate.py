@@ -19,6 +19,7 @@ from dgn4cfd.cylinderflow_data import (
 from dgn4cfd.graph_distance import unweighted_shortest_path_hops
 from dgn4cfd.nn.diffusion.graph_window_codec import FrozenUVPLatentCodec
 from dgn4cfd.nn.diffusion.models.graph_video_dit import GraphVideoDiT
+from .models import build_model
 from . import EVALUATOR_VERSION
 from .data import Dataset
 from .metrics import compute_metrics, summarize_trajectories
@@ -357,7 +358,7 @@ def load_selected(
         raise ValueError("unsupported standalone training checkpoint")
     if checkpoint["artifact_id"] != identity["artifact_id"]:
         raise ValueError("checkpoint and prepared representation differ")
-    model = GraphVideoDiT(**checkpoint["config"]["model"])
+    model = build_model(checkpoint["config"])
     state = checkpoint["model"] if weights == "raw" else checkpoint["ema"][weights]
     model.load_state_dict(state, strict=True)
     return model.eval(), checkpoint

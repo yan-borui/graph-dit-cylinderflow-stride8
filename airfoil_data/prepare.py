@@ -10,13 +10,13 @@ import pickle
 import h5py
 import numpy as np
 
+from .mesh import REVISION, VARIANT, prepare_case
 from .tfrecord_io import decode_example, iter_examples
 
 FORMAT = "dgn4cfd.mgn_airfoil_uvp_temporal_stride.v1"
-REVISION = "airfoil.uvp.stride8.first75.v1"
-DATA_FILE = "airfoil_stride8_75frames.h5"
-MANIFEST_FILE = "airfoil_stride8_75frames_manifest.json"
-RAW_INDICES = np.arange(75, dtype=np.int64) * 8
+DATA_FILE = "airfoil_stride8_65frames.h5"
+MANIFEST_FILE = "airfoil_stride8_65frames_manifest.json"
+RAW_INDICES = np.arange(65, dtype=np.int64) * 8
 
 
 class Moments:
@@ -87,7 +87,7 @@ def prepare(raw_dir: Path, output_dir: Path) -> None:
                     (arrays["velocity"][RAW_INDICES], arrays["pressure"][RAW_INDICES]),
                     axis=-1,
                 ).astype(np.float32)
-                if uvp.shape != (75, len(points), 3) or not np.isfinite(uvp).all():
+                if uvp.shape != (65, len(points), 3) or not np.isfinite(uvp).all():
                     raise ValueError(f"invalid UVP in {split} trajectory {ordinal}")
                 if (
                     not np.isfinite(points).all()
@@ -101,6 +101,12 @@ def prepare(raw_dir: Path, output_dir: Path) -> None:
                     labels == 4
                 ):
                     raise ValueError("expected Airfoil NORMAL=0, AIRFOIL=2, INFLOW=4")
+                index = offset + ordinal
+                group_name = f"trajectory_{index:04d}"
+                group = handle.create_group(group_name)
+                points, cells, uvp = prepare_case(
+                    group, points, cells, labels, uvp, split, ordinal
+                )
                 initial_inflow = uvp[0, labels == 4, :2].mean(axis=0)
                 speed = float(np.linalg.norm(initial_inflow))
                 if split == "train":
@@ -113,9 +119,6 @@ def prepare(raw_dir: Path, output_dir: Path) -> None:
                                 boundary_variation[str(label)],
                                 float(np.abs(selected - selected[:1]).max()),
                             )
-                index = offset + ordinal
-                group_name = f"trajectory_{index:04d}"
-                group = handle.create_group(group_name)
                 group.create_dataset(
                     "uvp", data=uvp, chunks=(1, len(points), 3), compression="lzf"
                 )
@@ -127,7 +130,7 @@ def prepare(raw_dir: Path, output_dir: Path) -> None:
                     "global_index": index,
                     "source_index": ordinal,
                     "source_split": split,
-                    "frames": 75,
+                    "frames": 65,
                     "temporal_stride": 8,
                     "phase_offset": 0,
                     "inlet_velocity": speed,
@@ -157,12 +160,12 @@ def prepare(raw_dir: Path, output_dir: Path) -> None:
             "split": "train",
             "field_node_frame_count": fields.count,
             "inlet_trajectory_count": inflow.count,
-            "frame_range": [0, 74],
+            "frame_range": [0, 64],
             "inlet_definition": "magnitude of mean type-4 UV at observed frame 0",
         }
         root_attributes = {
             "format": FORMAT,
-            "frames": 75,
+            "frames": 65,
             "raw_frames": 601,
             "source_frames": 601,
             "temporal_stride": 8,
@@ -176,6 +179,7 @@ def prepare(raw_dir: Path, output_dir: Path) -> None:
             "raw_frame_dt": 0.0002,
             "frame_dt": 0.0016,
             "dataset_revision": REVISION,
+            "mesh_variant": VARIANT,
         }
         handle.attrs.update(root_attributes)
         handle.create_dataset("field_mean", data=fields.mean)
@@ -200,7 +204,7 @@ def prepare(raw_dir: Path, output_dir: Path) -> None:
         "density_used": False,
         "boundary_policy": "predict_all_uvp_nodes; no future boundary values or frame-zero clamping",
         "train_boundary_max_uv_change": boundary_variation,
-        "omitted_raw_frames": [593, 600],
+        "last_retained_raw_frame": 512,
     }
     temporary.replace(dataset_file)
     manifest_file.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

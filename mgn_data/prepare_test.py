@@ -33,6 +33,13 @@ def prepare(dataset: str, raw: Path, destination: Path, train_manifest: Path) ->
         or not np.isclose(training.get("frame_dt", 0), raw_dt * 8)
     ):
         raise ValueError("provide the matching official Train/Validation manifest")
+    if dataset == "airfoil":
+        from airfoil_data.mesh import REVISION, VARIANT, prepare_case
+
+        if training.get("dataset_revision") != REVISION:
+            raise ValueError(
+                "choose the training manifest for this Airfoil mesh variant"
+            )
     stats = training["train_only_normalization"]
     mean = np.asarray(stats["field_mean"], dtype=np.float64)
     std = np.asarray(stats["field_std"], dtype=np.float64)
@@ -54,6 +61,7 @@ def prepare(dataset: str, raw: Path, destination: Path, train_manifest: Path) ->
             from .test_data import TestData
 
             existing = TestData(destination, dataset)
+            existing.bind_training_manifest(training)
             if existing.manifest["train_only_normalization"] != stats:
                 raise ValueError("existing Test data use different Train statistics")
             print(f"Reusing complete Test data: {destination}", flush=True)
@@ -78,6 +86,8 @@ def prepare(dataset: str, raw: Path, destination: Path, train_manifest: Path) ->
             "test_count": 100,
             "test_accessed": True,
         }
+        if dataset == "airfoil":
+            attributes.update(dataset_revision=REVISION, mesh_variant=VARIANT)
         records = []
         try:
             with h5py.File(staging / "data.h5", "x") as handle:
@@ -110,6 +120,11 @@ def prepare(dataset: str, raw: Path, destination: Path, train_manifest: Path) ->
                         inlet = float(uvp[0, labels == 4, 0].mean(dtype=np.float64))
                     name = f"trajectory_{index:04d}"
                     group = handle.create_group(name)
+                    cells = arrays["cells"][0]
+                    if dataset == "airfoil":
+                        points, cells, uvp = prepare_case(
+                            group, points, cells, labels, uvp, "test", index
+                        )
                     record_attributes = dict(
                         global_index=index,
                         source_local_index=index,
@@ -126,7 +141,7 @@ def prepare(dataset: str, raw: Path, destination: Path, train_manifest: Path) ->
                         "uvp", data=uvp, chunks=(1, len(points), 3), compression="lzf"
                     )
                     group.create_dataset("mesh_pos", data=points)
-                    group.create_dataset("cells", data=arrays["cells"][0])
+                    group.create_dataset("cells", data=cells)
                     group.create_dataset("node_type", data=labels)
                     group.create_dataset("source_frame_indices", data=RAW_INDICES)
                     records.append(
@@ -134,7 +149,7 @@ def prepare(dataset: str, raw: Path, destination: Path, train_manifest: Path) ->
                             **record_attributes,
                             group=name,
                             nodes=len(points),
-                            cells=len(arrays["cells"][0]),
+                            cells=len(cells),
                             source_frame_indices=RAW_INDICES,
                         )
                     )

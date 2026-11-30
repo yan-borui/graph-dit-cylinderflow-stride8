@@ -107,7 +107,7 @@ def ready(directory: Path) -> bool:
         "format": FORMAT,
         "dataset_revision": REVISION,
         "dataset": DATA_FILE,
-        "frames": 75,
+        "frames": 65,
         "raw_frames": 601,
         "temporal_stride": 8,
         "trajectory_count": 1100,
@@ -135,12 +135,13 @@ def ready(directory: Path) -> bool:
     with h5py.File(dataset_file, "r") as handle:
         if (
             handle.attrs.get("format") != FORMAT
+            or handle.attrs.get("dataset_revision") != REVISION
             or handle.attrs.get("trajectory_count") != 1100
         ):
             raise ValueError("prepared HDF5 identity differs from its manifest")
         for index in range(1100):
             field = handle[f"trajectory_{index:04d}/uvp"]
-            if field.shape[0] != 75 or field.shape[-1] != 3:
+            if field.shape[0] != 65 or field.shape[-1] != 3:
                 raise ValueError(f"incomplete prepared trajectory {index}")
     return True
 

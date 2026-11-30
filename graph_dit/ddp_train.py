@@ -16,7 +16,7 @@ import h5py
 import torch
 from torch.nn.parallel import DistributedDataParallel
 
-from dgn4cfd.nn.diffusion.models.graph_video_dit import GraphVideoDiT
+from .models import build_model
 from .config import learning_rate, validate_config
 from .distributed import Context, capture_rng, restore_rng
 from .evaluate import Predictor, evaluate_model
@@ -141,7 +141,7 @@ def train_distributed(
 
         attempt_dir = Path(ctx.primary_call(prepare))
         seed_everything(config["seed"])
-        model = GraphVideoDiT(**config["model"]).to(device)
+        model = build_model(config).to(device)
         model.set_latent_statistics(identity["latent_mean"], identity["latent_std"])
         ddp = DistributedDataParallel(
             LossForward(model),
@@ -169,7 +169,13 @@ def train_distributed(
             config["seed"] + 17011 + ctx.rank * 1000003
         )
         predictor = Predictor(
-            model, artifacts, data_dir, device, training["precision"], debug=debug
+            model,
+            artifacts,
+            data_dir,
+            device,
+            training["precision"],
+            debug=debug,
+            sampling_steps=config["validation"]["sampling_steps"],
         )
         run_id = ctx.broadcast(str(uuid.uuid4()) if ctx.primary else None)
         elapsed_before = 0.0

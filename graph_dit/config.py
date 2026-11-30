@@ -59,6 +59,20 @@ def resolve_window_config(config: dict) -> dict:
 
 
 def validate_config(config: dict) -> None:
+    if config.get("protocol") == "graph_dit.airfoil.mesh65.v1":
+        base = Path(__file__).resolve().parents[1] / "configs" / "mesh_4gpu.json"
+        expected = resolve_window_config(json.loads(base.read_text()))
+        candidate = deepcopy(config)
+        kind = candidate.pop("model_type", None)
+        expected.pop("model_type")
+        waves = candidate["model"].pop("spatial_wavelengths", None)
+        if kind not in ("deterministic", "diffusion") or candidate != expected:
+            raise ValueError("mesh experiments require the matched four-GPU recipe")
+        if waves is not None and (
+            len(waves) != 16 or any(not math.isfinite(x) or x <= 0 for x in waves)
+        ):
+            raise ValueError("invalid physical RoPE wavelength calibration")
+        return
     ablation_protocol = "graph_dit.airfoil.attention.ae75.joint65.locked.v1"
     ablation = config.get("protocol") == ablation_protocol
     if ablation:

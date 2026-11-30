@@ -104,6 +104,10 @@ class TestData:
 
     def bind_training_manifest(self, training: dict) -> None:
         """Require the exact frozen statistics used by the selected model."""
+        if self.dataset_name == "airfoil" and self.manifest.get(
+            "dataset_revision"
+        ) != training.get("dataset_revision"):
+            raise ValueError("Train and Test use different Airfoil mesh variants")
         if training.get("format") != self.manifest["format"]:
             raise ValueError("Train and Test belong to different datasets")
         if training.get("train_only_normalization") != self.manifest.get(
