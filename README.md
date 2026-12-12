@@ -1,3 +1,5 @@
+**[Unified VGAE four-GPU launch instructions](UNIFIED.md)**
+
 # GLaDiT DiT on MegaFlow2D Ellipse
 
 [三组实验的四卡启动、恢复与配对评测](MESH_EXPERIMENTS.md)
