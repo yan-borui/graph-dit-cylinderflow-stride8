@@ -29,7 +29,6 @@ from .runtime import (
     clean_json,
     code_identity,
     load_checkpoint,
-    monitor_indices,
     peak_memory,
     save_checkpoint,
     seed_everything,
@@ -329,7 +328,9 @@ def train_distributed(
                 checkpoint(run / relative)
             # Recovery must point to the state being evaluated even if this evaluation fails.
             checkpoint(run / "recovery_latest.pt")
-            indices = monitor_indices(predictor.data.splits["validation"])
+            indices = tuple(predictor.data.splits["validation"])
+            if len(indices) != 100 or len(set(indices)) != 100:
+                raise ValueError("Expected the complete Val100 split")
             seeds = config["validation"]["sampling_seeds"]
             raw, mode = cpu_state(model.state_dict()), model.training
             rng, noise = capture_rng(device), generator.get_state().cpu()
@@ -352,7 +353,7 @@ def train_distributed(
                         "examples_seen": update * ctx.world,
                         "training_seed": config["seed"],
                         "config": config,
-                        "scope": "validation24_monitor",
+                        "scope": "validation100_monitor",
                         "debug": debug,
                     }
                     ctx.all_call(

@@ -202,13 +202,15 @@ def native_baselines(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("study", choices=("airfoil", "vgae", "rope", "full"))
+    parser.add_argument("study", choices=("airfoil", "vgae", "rope", "full", "unified"))
     parser.add_argument(
         "--dataset", choices=("airfoil", "cylinderflow", "ellipse"), required=True
     )
     parser.add_argument("--split", choices=("validation", "test"), required=True)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--representation", choices=("original", "plain", "native"))
+    parser.add_argument(
+        "--representation", choices=("original", "plain", "native", "unified")
+    )
     parser.add_argument("--mesh", choices=("fixed", "remesh"), default="fixed")
     parser.add_argument(
         "--full-rope",
@@ -230,30 +232,56 @@ def main() -> None:
         or (study == "rope" and dataset == "airfoil")
     ):
         parser.error("Study and dataset disagree")
+    if study == "unified":
+        if args.representation not in (None, "unified"):
+            parser.error("The unified pair requires a unified export")
+        args.representation = "unified"
+        args.mesh = "remesh"
     rep = args.representation or ("native" if dataset != "cylinderflow" else None)
     if (
         dataset == "cylinderflow"
         and study in ("rope", "full")
-        and rep not in ("original", "plain")
+        and rep not in ("original", "plain", "unified")
     ):
         parser.error("Specify the one selected CylinderFlow representation")
-    if dataset != "cylinderflow" and rep != "native":
+    if rep == "unified" and study in ("airfoil", "vgae"):
+        parser.error("Use the unified study for the matched diffusion pair")
+    if dataset != "cylinderflow" and rep not in ("native", "unified"):
         parser.error("Airfoil and Ellipse use their own native representations")
     base = args.root / dataset
     reports, pairs = {}, []
 
     def get(folder: str, method: str):
         mesh = folder if dataset == "airfoil" else "native"
+        subdir = (
+            "unified"
+            if dataset == "airfoil" and rep == "unified" and method not in BASELINES
+            else ""
+        )
         item = arm(
-            base / folder / "reports" / method / split, dataset, mesh, method, split
+            base / folder / subdir / "reports" / method / split,
+            dataset,
+            mesh,
+            method,
+            split,
         )
         if dataset != "airfoil" and item[0]["representation"] != folder:
             raise ValueError(f"Wrong representation role in {folder}")
+        if rep == "unified" and method not in BASELINES:
+            if item[0]["representation"] != rep or not all(
+                item[0].get(k) for k in ("artifact_id", "representation_id")
+            ):
+                raise ValueError("Missing unified VGAE or latent cache identity")
         key = f"{folder}/{method}"
         reports[key] = item
         return key
 
-    if study == "airfoil":
+    if study == "unified":
+        folder = args.mesh if dataset == "airfoil" else rep
+        pairs.append(
+            ("diffusion_gain", get(folder, "diffusion"), get(folder, "deterministic"))
+        )
+    elif study == "airfoil":
         for method in ("diffusion", "deterministic", *BASELINES):
             pairs.append(
                 (

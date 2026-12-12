@@ -14,7 +14,8 @@ import torch
 
 from mesh_scores import publish
 from .config import load_config
-from .data import Dataset
+from .data import DATA_REVISION, Dataset
+from .representation import PERSONAL_AE_FORMAT
 from .portable_lock import DirectoryLock
 from .representation import load_artifacts, paths, prepare
 
@@ -52,7 +53,9 @@ def main() -> None:
         "--model", choices=("deterministic", "diffusion"), default="diffusion"
     )
     parser.add_argument("--rope", choices=("off", "on"), default="off")
-    parser.add_argument("--representation", choices=("native",), default="native")
+    parser.add_argument(
+        "--representation", choices=("native", "unified"), default="native"
+    )
     parser.add_argument("--ensemble", type=int, choices=(1, 8), default=1)
     args = parser.parse_args()
     if args.rope != "off":
@@ -63,12 +66,30 @@ def main() -> None:
         parser.error("--ensemble 8 applies to diffusion evaluation")
     export_path = args.autoencoder.expanduser().resolve(strict=True)
     export = torch.load(export_path, map_location="cpu", weights_only=True)
+    if args.representation == "unified":
+        arch = export.get("arch", {})
+        if (
+            export.get("format") != PERSONAL_AE_FORMAT
+            or export.get("dataset_revision") != DATA_REVISION
+            or export.get("test_accessed") is not False
+            or arch.get("cond_norm") != "layernorm"
+            or "cond_scale_init" not in arch
+            or (arch.get("coarse_attention") or {}).get("mode") != "plain"
+            or arch.get("latent_node_features") != 4
+            or arch.get("fnns_width") != 512
+        ):
+            raise ValueError(
+                f"Expected the unified {DATASET} UVP export for this dataset revision"
+            )
     validate_export(export)
     from airfoil_data.mesh import VARIANT
 
     mesh = VARIANT
     role_root = args.root.resolve() / DATASET / mesh
     data = prepare_data(role_root, args.raw.resolve())
+    if args.representation == "unified":
+        role_root = role_root / "unified"
+        role_root.mkdir(exist_ok=True)
     artifacts = role_root / "latents"
     with DirectoryLock(str(artifacts) + ".prepare", wait=True):
         if not artifacts.exists():
@@ -110,7 +131,9 @@ def main() -> None:
             "cuda",
             *resume,
         )
-        return
+        if args.representation != "unified":
+            return
+        args.action = "test"
     test_args = []
     if args.action == "test":
         test_dir = role_root / "test_data"

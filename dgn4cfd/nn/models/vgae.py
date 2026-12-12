@@ -7,6 +7,7 @@ from copy import deepcopy
 from tqdm import tqdm
 
 from ..model import Model
+from ..coarse_attention import CoarseMeshAttention
 from ...graph import Graph
 from ..blocks import InteractionNetwork, MeshDownMP, MeshUpMP
 from ...loader import Collater
@@ -343,6 +344,7 @@ class VariationalNodeEncoder(nn.Module):
         self.dropout = dropout
         self.aggr = aggr
         self.norm_latents = norm_latents
+        self.coarse_attention: CoarseMeshAttention | None = None
         # Input linear layers
         self.in_node_layer = nn.Linear(
             self.in_node_features,
@@ -447,12 +449,21 @@ class VariationalNodeEncoder(nn.Module):
         for bottleneck_block in self.bottleneck_blocks:
             v, e = bottleneck_block(v, e, graph.edge_index)
         # Apply the output layers
+        if self.coarse_attention is not None:
+            v = self.coarse_attention(v, graph.pos_3, graph.edge_index)
         v = self.out_layers(v)
         # Compute the mean and logvar of the latent node features distribution
         mean, logvar = v.chunk(2, dim=1)
+        if getattr(self, "logvar_bounds", None) is not None:
+            logvar = logvar.clamp(*self.logvar_bounds)
         # Compute the latent node features
         eps = torch.randn_like(mean)
-        v_latent = mean + eps * torch.exp(0.5 * logvar)
+        scale = getattr(self, "noise_scale", 1.0)
+        if scale == 0:
+            v_latent = mean
+        else:
+            noise = eps * torch.exp(0.5 * logvar)
+            v_latent = mean + (noise if scale == 1 else scale * noise)
         if self.norm_latents:
             v_latent = self.bn(v_latent)
         return v_latent, mean, logvar
@@ -474,6 +485,7 @@ class NodeDecoder(nn.Module):
     ) -> None:
         super().__init__()
         self.num_scales = len(depths)
+        self.coarse_attention: CoarseMeshAttention | None = None
         # Validate the inputs
         assert in_node_features > 0, "Input node features must be positive"
         assert out_node_features > 0, "Output node features must be positive"
@@ -571,13 +583,18 @@ class NodeDecoder(nn.Module):
         # Input layers
         v = self.in_node_layer(v)
         # Bottleneck blocks
-        v += self.in_cond_layers[0](c_latent_list.pop())
+        c = self.in_cond_layers[0](c_latent_list.pop())
+        v += c if not hasattr(self, "cond_scales") else self.cond_scales[0] * c
         e = self.in_edge_layers[0](e_latent_list.pop())
         for bottleneck_block in self.bottleneck_blocks:
             v, e = bottleneck_block(v, e, graph.edge_index)
         # Up blocks
+        if self.coarse_attention is not None:
+            v = self.coarse_attention(v, graph.pos_3, graph.edge_index)
         for i, up_block in enumerate(self.up_blocks):
             c = self.in_cond_layers[i + 1](c_latent_list.pop())
+            if hasattr(self, "cond_scales"):
+                c = self.cond_scales[i + 1] * c
             e = self.in_edge_layers[i + 1](e_latent_list.pop())
             v = up_block(graph, v, c, e, edge_index_list.pop(), batch_list.pop())
         # Apply the output layer
@@ -664,6 +681,44 @@ class VGAE(Model):
             dim=self.dim,
             scalar_rel_pos=self.scalar_rel_pos,
         )
+
+        attention = arch.get("coarse_attention")
+        if attention is not None:
+            if self.num_scales != 3 or self.dim != 2:
+                raise ValueError("coarse attention requires three scales and a 2D mesh")
+            self.node_encoder.coarse_attention = CoarseMeshAttention(
+                self.fnns_width, **attention
+            )
+            self.node_decoder.coarse_attention = CoarseMeshAttention(
+                self.fnns_width, **attention
+            )
+
+        if arch.get("cond_norm") == "layernorm":
+            for name in ("node_bn_list", "edge_bn_list"):
+                original = getattr(self.cond_encoder, name)
+                setattr(
+                    self.cond_encoder,
+                    name,
+                    nn.ModuleList(
+                        nn.LayerNorm(self.fnns_width, elementwise_affine=False)
+                        for _ in original
+                    ),
+                )
+        if arch.get("cond_scale_init") is not None:
+            self.node_decoder.cond_scales = nn.Parameter(
+                torch.full((self.num_scales,), float(arch["cond_scale_init"]))
+            )
+        self.node_encoder.logvar_bounds = arch.get("logvar_clamp")
+        with torch.no_grad():
+            if arch.get("eye_residual", False):
+                for module in self.modules():
+                    if isinstance(module, InteractionNetwork):
+                        nn.init.eye_(module.node_linear)
+                        nn.init.eye_(module.edge_linear)
+            if arch.get("logvar_init_bias") is not None:
+                head = self.node_encoder.out_layers[-1]
+                head.weight[self.latent_node_features :].mul_(0.1)
+                head.bias[self.latent_node_features :].fill_(arch["logvar_init_bias"])
 
     @property
     def num_fields(self) -> int:

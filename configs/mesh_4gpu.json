@@ -49,7 +49,7 @@
       "ema_0.999",
       "ema_0.9999"
     ],
-    "selection": "validation24_complete_strict_uv_raw_ema",
+    "selection": "validation100_complete_strict_uv_raw_ema",
     "early_stopping": {
       "enabled": false,
       "min_updates": 500000,
