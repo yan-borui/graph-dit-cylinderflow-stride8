@@ -1,3 +1,5 @@
+**[Unified VGAE four-GPU launch instructions](UNIFIED.md)**
+
 **75 帧评测：**[完整 Validation75 / Test75 数据与运行入口](EVALUATE75.md)。
 
 [三组实验的四卡启动、恢复与配对评测](MESH_EXPERIMENTS.md)
