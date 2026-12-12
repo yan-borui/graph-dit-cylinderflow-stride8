@@ -3,6 +3,9 @@
 Use branch `feature/airfoil-unified-vgae-4gpu` in the VGAE and DiT repositories.
 Run from the DiT repository root in the existing four-GPU environment.
 This launcher forces remeshed Airfoil and scores predictions on original points.
+The validation selection metric uses the original mesh. The monitor keeps
+the remeshed UV error and ground-truth round-trip error separately.
+Other training diagnostics and saved predictions stay on the model mesh.
 Use the frozen UVP export and a fresh absolute experiment directory per export.
 Keep these paths identical across both arms.
 

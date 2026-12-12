@@ -284,6 +284,19 @@ def evaluate_model(
                     prediction, pre, sample["initial"], sample["node_type"]
                 )
             )
+            if provenance.get("scope") == "validation100_monitor":
+                from airfoil_data.common_grid import score
+                from airfoil_data.mesh import VARIANT
+
+                if VARIANT == "remesh":
+                    original = score(predictor.data.dataset, index, prediction)
+                    if original["split"] != "validation":
+                        raise ValueError("Expected a Validation reference mesh")
+                    metrics["remesh_uv_relative_rmse"] = metrics.get("uv_relative_rmse")
+                    metrics["uv_relative_rmse"] = original.get("uv_relative_rmse")
+                    metrics["roundtrip_uv_relative_rmse"] = original[
+                        "roundtrip_uv_relative_rmse"
+                    ]
             primary = metrics.get("uv_relative_rmse")
             metrics["finite"] = bool(
                 metrics.get("finite") and primary is not None and np.isfinite(primary)
