@@ -1,4 +1,4 @@
-**[Unified VGAE four-GPU launch instructions](UNIFIED.md)**
+**[变网格 Airfoil 四卡配对消融](UNIFIED.md)** · [一键训练脚本](airfoil_pair_4gpu.py) · 两组各 250k 步，全程 Val100 验证，固定终点 Test100 测试。
 
 **Test 评测：**[官方下载、1+64 转换与完整 Test100 入口](TEST.md)。
 
